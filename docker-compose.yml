@@ -1,0 +1,52 @@
+version: '3.9'
+
+services:
+  db:
+    image: postgis/postgis:15-3.3
+    container_name: petradar-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: petradar
+    ports:
+      - '5433:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: petradar-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+
+  api:
+    build: .
+    container_name: petradar-api
+    restart: unless-stopped
+    depends_on:
+      - db
+      - redis
+    ports:
+      - '3030:3030'
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      DB_DATABASE: petradar
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MAIL_HOST: smtp.gmail.com
+      MAIL_PORT: 587
+      MAIL_USER: ivansg1605@gmail.com
+      MAIL_PASSWORD: itwg ahmj jxke kgtu
+      MAIL_FROM: '"PetRadar" <ivansg1605@gmail.com>'
+      NOTIFICATION_EMAIL: admin@petradar.com
+      MAPBOX_TOKEN: ${MAPBOX_TOKEN}
+      PORT: 3030
+      APPLICATIONINSIGHTS_CONNECTION_STRING: ${APPLICATIONINSIGHTS_CONNECTION_STRING}
+
+volumes:
+  pgdata:

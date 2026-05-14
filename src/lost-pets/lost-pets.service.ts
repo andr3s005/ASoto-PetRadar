@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { LostPet } from './entities/lost-pet.entity';
 import { CreateLostPetDto } from './dto/create-lost-pet.dto';
+import { UpdateLostPetDto } from './dto/update-lost-pet.dto';
 
 @Injectable()
 export class LostPetsService {
@@ -15,14 +16,7 @@ export class LostPetsService {
 
   async create(dto: CreateLostPetDto): Promise<LostPet> {
     try {
-      const {
-        longitude,
-        latitude,
-        lost_date,
-        is_active,
-        ...rest
-      } = dto;
-
+      const { longitude, latitude, lost_date, is_active, ...rest } = dto;
       const lostPet = this.lostPetsRepository.create({
         ...rest,
         lost_date: new Date(lost_date),
@@ -32,7 +26,6 @@ export class LostPetsService {
           coordinates: [longitude, latitude],
         },
       });
-
       const saved = await this.lostPetsRepository.save(lostPet);
       this.logger.log(`Mascota perdida creada con id ${saved.id}`);
       return saved;
@@ -42,9 +35,13 @@ export class LostPetsService {
     }
   }
 
-  async findAll(): Promise<LostPet[]> {
+  // ✅ GET /lost-pets — solo activas (para caché Redis)
+  async findAllActive(): Promise<LostPet[]> {
     try {
-      return await this.lostPetsRepository.find();
+      return await this.lostPetsRepository.find({
+        where: { is_active: true },
+        order: { created_at: 'DESC' },
+      });
     } catch (error) {
       this.logger.error('Error listando mascotas perdidas', error as Error);
       throw error;
@@ -54,62 +51,54 @@ export class LostPetsService {
   async findOne(id: number): Promise<LostPet> {
     try {
       const pet = await this.lostPetsRepository.findOne({ where: { id } });
-      if (!pet) {
-        throw new NotFoundException('Mascota perdida no encontrada');
-      }
+      if (!pet) throw new NotFoundException('Mascota perdida no encontrada');
       return pet;
     } catch (error) {
-      this.logger.error(
-        `Error obteniendo mascota perdida con id ${id}`,
-        error as Error,
-      );
+      this.logger.error(`Error obteniendo mascota perdida con id ${id}`, error as Error);
       throw error;
     }
   }
 
-  /**
-   * Búsqueda de mascotas perdidas activas en un radio de 500 metros
-   * desde la ubicación proporcionada.
-   *
-   * IMPORTANTE: esta lógica es utilizada por la creación de found-pets.
-   */
+  // ✅ Búsqueda por radio 500m — usado por found-pets al crear
   async findNearby(params: {
     longitude: number;
     latitude: number;
   }): Promise<(LostPet & { distance: number })[]> {
     const { longitude, latitude } = params;
-
     try {
       const sql = `
-SELECT *,
-  ST_Distance(
-    location::geography,
-    ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography
-  ) AS distance
-FROM lost_pets
-WHERE is_active = true
-  AND ST_DWithin(
-    location::geography,
-    ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography,
-    500
-  )
-ORDER BY distance ASC;
+        SELECT *,
+          ST_Distance(
+            location::geography,
+            ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326)::geography
+          ) AS distance
+        FROM lost_pets
+        WHERE is_active = true
+          AND ST_DWithin(
+            location::geography,
+            ST_SetSRID(ST_MakePoint(${longitude}, ${latitude}), 4326)::geography,
+            500
+          )
+        ORDER BY distance ASC;
       `;
-
-      const query = sql
-        .replace(/:lng/g, longitude.toString())
-        .replace(/:lat/g, latitude.toString());
-
-      const results = await this.lostPetsRepository.query(query);
-
+      const results = await this.lostPetsRepository.query(sql);
       return results as (LostPet & { distance: number })[];
     } catch (error) {
-      this.logger.error(
-        `Error buscando mascotas perdidas cercanas (500m)`,
-        error as Error,
-      );
+      this.logger.error('Error buscando mascotas perdidas cercanas (500m)', error as Error);
       throw error;
     }
+  }
+
+  async update(id: number, updateLostPetDto: UpdateLostPetDto): Promise<LostPet> {
+    const pet = await this.findOne(id);
+    if (updateLostPetDto.latitude && updateLostPetDto.longitude) {
+      (updateLostPetDto as any).location = {
+        type: 'Point',
+        coordinates: [updateLostPetDto.longitude, updateLostPetDto.latitude],
+      };
+    }
+    Object.assign(pet, updateLostPetDto);
+    return this.lostPetsRepository.save(pet);
   }
 
   async deactivate(id: number): Promise<LostPet> {
@@ -120,12 +109,12 @@ ORDER BY distance ASC;
       this.logger.log(`Mascota perdida desactivada con id ${id}`);
       return saved;
     } catch (error) {
-      this.logger.error(
-        `Error desactivando mascota perdida con id ${id}`,
-        error as Error,
-      );
+      this.logger.error(`Error desactivando mascota perdida con id ${id}`, error as Error);
       throw error;
     }
   }
-}
 
+  async remove(id: number): Promise<void> {
+    await this.lostPetsRepository.delete(id);
+  }
+}

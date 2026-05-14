@@ -1,21 +1,19 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { FoundPet } from './entities/found-pet.entity';
 import { FoundPetsService } from './found-pets.service';
 import { FoundPetsController } from './found-pets.controller';
+import { FoundPet } from './entities/found-pet.entity';
+import { LostPet } from '../lost-pets/entities/lost-pet.entity';
 import { LostPetsModule } from '../lost-pets/lost-pets.module';
 import { NotificationsModule } from '../notifications/notifications.module';
-import { MapsModule } from '../maps/maps.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([FoundPet]),
-    LostPetsModule,
-    NotificationsModule,
-    MapsModule,
+    TypeOrmModule.forFeature([FoundPet, LostPet]),
+    LostPetsModule,        
+    NotificationsModule,  
   ],
   controllers: [FoundPetsController],
   providers: [FoundPetsService],
 })
 export class FoundPetsModule {}
-

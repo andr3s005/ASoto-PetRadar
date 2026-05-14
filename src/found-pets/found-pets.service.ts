@@ -1,11 +1,12 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { FoundPet } from './entities/found-pet.entity';
+import { LostPet } from '../lost-pets/entities/lost-pet.entity';
 import { CreateFoundPetDto } from './dto/create-found-pet.dto';
+import { UpdateFoundPetDto } from './dto/update-found-pet.dto';
 import { LostPetsService } from '../lost-pets/lost-pets.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { MapsService } from '../maps/maps.service';
 
 @Injectable()
 export class FoundPetsService {
@@ -13,122 +14,94 @@ export class FoundPetsService {
 
   constructor(
     @InjectRepository(FoundPet)
-    private readonly foundPetsRepository: Repository<FoundPet>,
+    private readonly foundPetRepository: Repository<FoundPet>,
     private readonly lostPetsService: LostPetsService,
     private readonly notificationsService: NotificationsService,
-    private readonly mapsService: MapsService,
   ) {}
 
-  async create(dto: CreateFoundPetDto): Promise<FoundPet> {
-    try {
-      const { longitude, latitude, found_date, ...rest } = dto;
+  async create(dto: CreateFoundPetDto): Promise<{
+    foundPet: FoundPet;
+    nearbyLostPets: (LostPet & { distance: number })[];
+  }> {
+    // 1 — Guardar la mascota encontrada
+    const foundPet = this.foundPetRepository.create({
+      ...dto,
+      found_date: new Date(dto.found_date),
+      location: {
+        type: 'Point',
+        coordinates: [dto.longitude, dto.latitude],
+      },
+    });
+    const saved = await this.foundPetRepository.save(foundPet);
+    this.logger.log(`Mascota encontrada creada con id ${saved.id}`);
 
-      const foundPet = this.foundPetsRepository.create({
-        ...rest,
-        found_date: new Date(found_date),
-        location: {
-          type: 'Point',
-          coordinates: [longitude, latitude],
+    // 2 — Buscar mascotas perdidas activas en radio de 500m
+    const nearbyLostPets = await this.lostPetsService.findNearby({
+      longitude: dto.longitude,
+      latitude: dto.latitude,
+    });
+
+    // 3 — Mandar correo al dueño de cada mascota perdida cercana
+    for (const lostPet of nearbyLostPets) {
+      await this.notificationsService.sendLostPetMatchNotification({
+        to: lostPet.owner_email,
+        lostPet: {
+          name: lostPet.name,
+          species: lostPet.species,
+          breed: lostPet.breed,
+          color: lostPet.color,
+          size: lostPet.size,
+          description: lostPet.description,
+          address: lostPet.address,
+          owner_name: lostPet.owner_name,
+          owner_phone: lostPet.owner_phone,
+          id: 0,
+          owner_email: '',
+          lost_date: lostPet.lost_date
         },
+        foundPet: {
+          species: saved.species,
+          breed: saved.breed ?? '',
+          color: saved.color,
+          size: saved.size,
+          description: saved.description,
+          address: saved.address,
+          finder_name: saved.finder_name,
+          finder_phone: saved.finder_phone,
+          id: 0,
+          finder_email: '',
+          found_date: saved.found_date
+        },
+        mapUrl: null,
       });
-
-      const savedFoundPet = await this.foundPetsRepository.save(foundPet);
-      this.logger.log(`Mascota encontrada creada con id ${savedFoundPet.id}`);
-
-      // Búsqueda automática en un radio de 500m
-      const nearbyLostPets = await this.lostPetsService.findNearby({
-        longitude,
-        latitude,
-      });
-
-      this.logger.log(
-        `Se encontraron ${nearbyLostPets.length} mascotas perdidas en un radio de 500m`,
-      );
-
-      // Notificar a cada dueño
-      for (const lostPet of nearbyLostPets) {
-        try {
-          const lostCoords = (lostPet as any).location
-            ?.coordinates as [number, number];
-
-          const mapUrl = this.mapsService.buildStaticMapUrl({
-            lostLongitude: lostCoords?.[0],
-            lostLatitude: lostCoords?.[1],
-            foundLongitude: longitude,
-            foundLatitude: latitude,
-          });
-
-          await this.notificationsService.sendLostPetMatchNotification({
-            to: lostPet.owner_email,
-            lostPet: {
-              id: lostPet.id,
-              name: lostPet.name,
-              species: lostPet.species,
-              breed: lostPet.breed,
-              color: lostPet.color,
-              size: lostPet.size,
-              description: lostPet.description,
-              photo_url: lostPet.photo_url,
-              owner_name: lostPet.owner_name,
-              owner_email: lostPet.owner_email,
-              owner_phone: lostPet.owner_phone,
-              address: lostPet.address,
-              lost_date: new Date(lostPet.lost_date),
-            },
-            foundPet: {
-              id: savedFoundPet.id,
-              species: savedFoundPet.species,
-              breed: savedFoundPet.breed,
-              color: savedFoundPet.color,
-              size: savedFoundPet.size,
-              description: savedFoundPet.description,
-              photo_url: savedFoundPet.photo_url,
-              finder_name: savedFoundPet.finder_name,
-              finder_email: savedFoundPet.finder_email,
-              finder_phone: savedFoundPet.finder_phone,
-              address: savedFoundPet.address,
-              found_date: new Date(savedFoundPet.found_date),
-            },
-            mapUrl,
-          });
-        } catch (notificationError) {
-          this.logger.error(
-            `Error notificando al dueño de la mascota perdida con id ${lostPet.id}`,
-            notificationError as Error,
-          );
-        }
-      }
-
-      return savedFoundPet;
-    } catch (error) {
-      this.logger.error('Error creando mascota encontrada', error as Error);
-      throw error;
+      this.logger.log(`Notificación enviada al dueño de ${lostPet.name} (${lostPet.owner_email})`);
     }
+
+    return { foundPet: saved, nearbyLostPets };
   }
 
   async findAll(): Promise<FoundPet[]> {
-    try {
-      return await this.foundPetsRepository.find();
-    } catch (error) {
-      this.logger.error('Error listando mascotas encontradas', error as Error);
-      throw error;
-    }
+    return this.foundPetRepository.find({ order: { created_at: 'DESC' } });
   }
 
-  async findOne(id: number): Promise<FoundPet> {
-    try {
-      const pet = await this.foundPetsRepository.findOne({ where: { id } });
-      if (!pet) {
-        throw new NotFoundException('Mascota encontrada no encontrada');
-      }
-      return pet;
-    } catch (error) {
-      this.logger.error(
-        `Error obteniendo mascota encontrada con id ${id}`,
-        error as Error,
-      );
-      throw error;
+  async findOne(id: number): Promise<FoundPet | null> {
+    return this.foundPetRepository.findOne({ where: { id } });
+  }
+
+  async update(id: number, updateFoundPetDto: UpdateFoundPetDto): Promise<FoundPet | null> {
+    const pet = await this.findOne(id);
+    if (!pet) return null;
+    if (updateFoundPetDto.latitude && updateFoundPetDto.longitude) {
+      (updateFoundPetDto as any).location = {
+        type: 'Point',
+        coordinates: [updateFoundPetDto.longitude, updateFoundPetDto.latitude],
+      };
     }
+    Object.assign(pet, updateFoundPetDto);
+    return this.foundPetRepository.save(pet);
+  }
+
+  async remove(id: number): Promise<void> {
+    await this.foundPetRepository.delete(id);
   }
 }
-

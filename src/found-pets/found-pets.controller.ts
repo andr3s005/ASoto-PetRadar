@@ -1,25 +1,48 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Patch,
+  Param,
+  Delete,
+  UseInterceptors,
+} from '@nestjs/common';
+import { CacheInterceptor, CacheTTL } from '@nestjs/cache-manager';
 import { FoundPetsService } from './found-pets.service';
 import { CreateFoundPetDto } from './dto/create-found-pet.dto';
-import { FoundPet } from './entities/found-pet.entity';
+import { UpdateFoundPetDto } from './dto/update-found-pet.dto';
 
 @Controller('found-pets')
 export class FoundPetsController {
   constructor(private readonly foundPetsService: FoundPetsService) {}
 
+  // ✅ POST /found-pets — crea y busca mascotas perdidas en radio de 500m
   @Post()
-  create(@Body() dto: CreateFoundPetDto): Promise<FoundPet> {
-    return this.foundPetsService.create(dto);
+  create(@Body() createFoundPetDto: CreateFoundPetDto) {
+    return this.foundPetsService.create(createFoundPetDto);
   }
 
+  // ✅ GET /found-pets — listado con caché Redis 60s
   @Get()
-  findAll(): Promise<FoundPet[]> {
+  @UseInterceptors(CacheInterceptor)
+  @CacheTTL(60)
+  findAll() {
     return this.foundPetsService.findAll();
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number): Promise<FoundPet> {
-    return this.foundPetsService.findOne(id);
+  findOne(@Param('id') id: string) {
+    return this.foundPetsService.findOne(+id);
+  }
+
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() updateFoundPetDto: UpdateFoundPetDto) {
+    return this.foundPetsService.update(+id, updateFoundPetDto);
+  }
+
+  @Delete(':id')
+  remove(@Param('id') id: string) {
+    return this.foundPetsService.remove(+id);
   }
 }
-
