@@ -1,9 +1,6 @@
-version: '3.9'
-
 services:
   db:
     image: postgis/postgis:15-3.3
-    container_name: petradar-db
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
@@ -16,14 +13,10 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: petradar-redis
     restart: unless-stopped
-    ports:
-      - '6379:6379'
 
   api:
     build: .
-    container_name: petradar-api
     restart: unless-stopped
     depends_on:
       - db
@@ -40,9 +33,9 @@ services:
       REDIS_PORT: 6379
       MAIL_HOST: smtp.gmail.com
       MAIL_PORT: 587
-      MAIL_USER: ivansg1605@gmail.com
-      MAIL_PASSWORD: itwg ahmj jxke kgtu
-      MAIL_FROM: '"PetRadar" <ivansg1605@gmail.com>'
+      MAIL_USER: ${MAIL_USER}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_FROM: ${MAIL_FROM}
       NOTIFICATION_EMAIL: admin@petradar.com
       MAPBOX_TOKEN: ${MAPBOX_TOKEN}
       PORT: 3030
